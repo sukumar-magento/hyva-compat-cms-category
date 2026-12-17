@@ -1,0 +1,159 @@
+<?php
+/**
+ * Copyright © Mage2Expert. All rights reserved.
+ *
+ * Hyvä version of Mage2Expert_CmsCategory::widget/category_tree.phtml ("CMS Category Tree" widget).
+ * Same block and settings as the base module; Alpine.js replaces the jQuery tree widget.
+ */
+declare(strict_types=1);
+
+use Hyva\Theme\Model\ViewModelRegistry;
+use Hyva\Theme\ViewModel\HyvaCsp;
+use Hyva\Theme\ViewModel\LucideIcons;
+use Mage2Expert\CmsCategory\Block\Widget\CategoryTree;
+use Magento\Framework\Escaper;
+
+/** @var CategoryTree $block */
+/** @var Escaper $escaper */
+/** @var ViewModelRegistry $viewModels */
+/** @var HyvaCsp $hyvaCsp */
+
+/** @var LucideIcons $lucideIcons */
+$lucideIcons   = $viewModels->require(LucideIcons::class);
+$tree          = $block->getCategoryTree();
+$currentCatIds = $block->getCurrentPageCategoryIds();
+$currentPageId = $block->getCurrentPageId();
+$treeTitle     = $block->getTreeTitle();
+$maxDepth      = $block->getMaxDepth();
+$treeId        = 'm2e-cms-tree-' . substr(sha1($block->getNameInLayout() . uniqid('', true)), 0, 8);
+
+/**
+ * Render one level of the tree (categories with their pages, then sub-categories).
+ */
+$renderTree = null;
+$renderTree = function (
+    array $nodes,
+    int $depth = 0
+) use (
+    &$renderTree,
+    $block,
+    $escaper,
+    $lucideIcons,
+    $currentCatIds,
+    $currentPageId,
+    $maxDepth,
+    $treeId
+): string {
+    if (empty($nodes) || ($maxDepth > 0 && $depth >= $maxDepth)) {
+        return '';
+    }
+
+    $html = '<ul class="cms-category-list level-' . $depth . ($depth === 0 ? ' divide-y divide-container' : '') . '">';
+
+    foreach ($nodes as $node) {
+        $category    = $node['category'];
+        $children    = $node['children'];
+        $catId       = (int) $category->getId();
+        $pages       = $block->getCategoryPages($catId);
+        $isCurrent   = in_array($catId, $currentCatIds, true);
+        $hasChildren = !empty($children);
+        $hasContent  = $hasChildren || !empty($pages);
+        $childrenId  = $treeId . '-' . $catId;
+
+        $html .= '<li class="cms-category-item' . ($isCurrent ? ' active' : '')
+            . ($hasChildren ? ' has-children' : '') . '">';
+        $html .= '<div class="cms-category-label flex items-center gap-1 py-2">';
+
+        if ($hasContent) {
+            $html .= '<button type="button" class="cms-category-toggle group inline-flex items-center justify-center'
+                . ' w-6 h-6 shrink-0 rounded' . ($isCurrent ? ' open' : '') . '"'
+                . ' aria-expanded="' . ($isCurrent ? 'true' : 'false') . '"'
+                . ' aria-controls="' . $escaper->escapeHtmlAttr($childrenId) . '"'
+                . ' aria-label="' . $escaper->escapeHtmlAttr(__('Show or hide %1', $category->getName())) . '"'
+                . ' @click="toggle">';
+            $html .= $lucideIcons->chevronRightHtml(
+                'transition-transform duration-200 group-aria-expanded:rotate-90',
+                16,
+                16,
+                ['aria-hidden' => 'true']
+            );
+            $html .= '</button>';
+        } else {
+            $html .= '<span class="inline-block w-6 shrink-0" aria-hidden="true"></span>';
+        }
+
+        $html .= '<span class="cms-category-name font-semibold' . ($isCurrent ? ' text-primary' : '') . '">'
+            . $escaper->escapeHtml($category->getName()) . '</span>';
+        $html .= '</div>';
+
+        if ($hasContent) {
+            $html .= '<ul id="' . $escaper->escapeHtmlAttr($childrenId) . '"'
+                . ' class="cms-category-children pl-6 pb-1' . ($isCurrent ? ' open' : '') . '"'
+                . ($isCurrent ? '' : ' hidden') . '>';
+
+            foreach ($pages as $page) {
+                $title         = !empty($page['menu_title']) ? $page['menu_title'] : $page['title'];
+                $isCurrentPage = (int) $page['page_id'] === $currentPageId;
+
+                $html .= '<li class="cms-page-item' . ($isCurrentPage ? ' active' : '') . '">';
+                $html .= '<a href="' . $escaper->escapeUrl($block->getPageUrl($page['identifier'])) . '"'
+                    . ' class="cms-page-link block py-1 text-sm hover:underline'
+                    . ($isCurrentPage ? ' active font-semibold text-primary' : '') . '"'
+                    . ($isCurrentPage ? ' aria-current="page"' : '') . '>'
+                    . $escaper->escapeHtml($title) . '</a>';
+                $html .= '</li>';
+            }
+
+            $html .= $renderTree($children, $depth + 1);
+            $html .= '</ul>';
+        }
+
+        $html .= '</li>';
+    }
+
+    return $html . '</ul>';
+};
+?>
+<div class="widget block block-cms-category-tree card mb-6" x-data="mage2expertCmsCategoryTree">
+    <?php if ($treeTitle): ?>
+        <div class="block-title pb-2 mb-2 border-b border-container">
+            <h2 class="text-lg font-semibold"><?= $escaper->escapeHtml(__($treeTitle)) ?></h2>
+        </div>
+    <?php endif; ?>
+    <div class="block-content">
+        <?php if (empty($tree)): ?>
+            <p class="cms-category-empty text-sm text-gray-500">
+                <?= $escaper->escapeHtml(__('No categories found.')) ?>
+            </p>
+        <?php else: ?>
+            <nav class="cms-category-nav" aria-label="<?= $escaper->escapeHtmlAttr(__('CMS Categories')) ?>">
+                <?= /* @noEscape */ $renderTree($tree) ?>
+            </nav>
+        <?php endif; ?>
+    </div>
+</div>
+<script>
+    function mage2expertCmsCategoryTree() {
+        return {
+            toggle(event) {
+                const button = event.currentTarget;
+                const list = document.getElementById(button.getAttribute('aria-controls'));
+                const open = button.getAttribute('aria-expanded') !== 'true';
+
+                button.setAttribute('aria-expanded', String(open));
+                button.classList.toggle('open', open);
+                if (list) {
+                    list.hidden = !open;
+                    list.classList.toggle('open', open);
+                }
+            }
+        };
+    }
+
+    window.addEventListener(
+        'alpine:init',
+        () => Alpine.data('mage2expertCmsCategoryTree', mage2expertCmsCategoryTree),
+        { once: true }
+    );
+</script>
+<?php $hyvaCsp->registerInlineScript() ?>
